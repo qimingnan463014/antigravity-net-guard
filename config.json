@@ -1,0 +1,90 @@
+{
+  "controller_url": "http://127.0.0.1:9090",
+  "controller_secret": "",
+  "proxy_url": "http://127.0.0.1:7890",
+  "flclash_config_path": "%APPDATA%\\com.follow\\clash\\config.yaml",
+  "auto_discover_flclash_config": true,
+  "target_group": "",
+  "check_interval_sec": 20,
+  "node_sync_interval_sec": 2,
+  "all_down_retry_sec": 180,
+  "fail_threshold_probe": 2,
+  "switch_cooldown_sec": 8,
+  "cooldown_geo_block_sec": 1800,
+  "cooldown_timeout_sec": 600,
+  "controller_retry_sec": 10,
+  "probe_timeout_sec": 6.0,
+  "delay_test_url": "https://www.gstatic.com/generate_204",
+  "delay_test_timeout_ms": 3500,
+  "delay_test_workers": 8,
+  "post_switch_settle_sec": 1.0,
+  "blocked_countries": [
+    "CN",
+    "HK",
+    "MO",
+    "RU",
+    "IR",
+    "KP",
+    "SY",
+    "BY",
+    "CU"
+  ],
+  "preferred_regions": [
+    "美国",
+    "日本",
+    "台湾",
+    "新加坡",
+    "韩国",
+    "US",
+    "JP",
+    "TW",
+    "SG",
+    "KR"
+  ],
+  "exclude_name_keywords": [
+    "剩余流量",
+    "套餐到期",
+    "到期",
+    "官网",
+    "最新修改",
+    "墙高",
+    "公告",
+    "通知",
+    "客服",
+    "续费",
+    "过期",
+    "重置",
+    "自动选择",
+    "故障转移",
+    "DIRECT",
+    "REJECT",
+    "直连",
+    "拒绝"
+  ],
+  "log_dirs": [
+    "%APPDATA%\\Antigravity\\logs",
+    "%APPDATA%\\Antigravity IDE\\logs"
+  ],
+  "log_error_patterns": {
+    "geo_blocked": [
+      "User location is not supported",
+      "Detected location: IR",
+      "Detected location: CN",
+      "Detected location: HK",
+      "Detected location: RU",
+      "location is not supported",
+      "region is not supported"
+    ],
+    "timeout": [
+      "unexpected EOF",
+      "Agent terminated due to error",
+      "context deadline exceeded",
+      "connection reset by peer",
+      "connection reset",
+      "i/o timeout",
+      "TLS handshake timeout"
+    ]
+  },
+  "hotkey": "Ctrl+Alt+Shift+N",
+  "notify_on_switch": true
+}
