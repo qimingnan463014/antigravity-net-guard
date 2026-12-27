@@ -168,6 +168,16 @@ def probe_health(
                 allow_direct_fallback=True,
             )
             elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
+            final_url = (gem_resp.url or "").lower()
+            if "/sorry/" in final_url:
+                return ProbeResult(
+                    ok=False,
+                    kind="geo_blocked",
+                    country="CAPTCHA",
+                    ip=ip,
+                    latency_ms=elapsed_ms,
+                    detail="Google flagged IP with /sorry captcha",
+                )
             body = gem_resp.text or ""
             body_lower = body.lower()
 
@@ -211,6 +221,15 @@ def probe_health(
                 detail=f"Proxy error on gemini.google.com: {exc}",
             )
         except requests.RequestException as exc:
+            err_str = str(exc)
+            if "/sorry/" in err_str.lower():
+                return ProbeResult(
+                    ok=False,
+                    kind="geo_blocked",
+                    country="CAPTCHA",
+                    latency_ms=int((time.perf_counter() - start_ts) * 1000),
+                    detail=f"Google /sorry captcha during TLS/redirect: {err_str[:120]}",
+                )
             return ProbeResult(
                 ok=False,
                 kind="timeout",

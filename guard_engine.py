@@ -87,6 +87,9 @@ class GuardEngine:
         self._last_reason: str = "初始化"
         # node_name -> (expire_timestamp, kind)
         self._blacklist: dict[str, tuple[float, str]] = {}
+        # LRU list of recently verified good nodes for 2-second fast-path switching
+        self._known_good_nodes: list[str] = []
+        self._verify_lock = threading.Lock()
 
         self._monitor_thread: threading.Thread | None = None
         self._log_watcher: LogWatcher | None = None
@@ -95,6 +98,7 @@ class GuardEngine:
                 log_dirs=list(config.get("log_dirs", [])),
                 on_error=self.on_log_error,
                 error_patterns=config.get("log_error_patterns"),
+                ignore_substrings=config.get("log_ignore_substrings"),
             )
 
     @property
@@ -262,7 +266,15 @@ class GuardEngine:
                     self._consecutive_failures = 0
                     self._last_switch_ts = time.time()
                     self._next_retry_at = 0.0
-                self._set_state(GuardState.RUNNING_OK, f"已切换到 {node}")
+                    if node in self._known_good_nodes:
+                        self._known_good_nodes.remove(node)
+                    self._known_good_nodes.insert(0, node)
+                    del self._known_good_nodes[10:]
+                    is_paused = self._paused
+                if is_paused:
+                    self._set_state(GuardState.PAUSED, f"已暂停 (节点: {node})")
+                else:
+                    self._set_state(GuardState.RUNNING_OK, f"已切换到 {node}")
                 self._notify(
                     "Antigravity Net Guard - 换网成功",
                     f"节点: {node}\n出口: {res.country or '?'} ({res.latency_ms}ms)",
@@ -355,9 +367,9 @@ class GuardEngine:
             blocked_countries = list(self.config.get("blocked_countries", []))
             probe_timeout = float(self.config.get("probe_timeout_sec", 6.0))
             delay_url = str(self.config.get("delay_test_url", "https://www.gstatic.com/generate_204"))
-            delay_timeout_ms = int(self.config.get("delay_test_timeout_ms", 3500))
-            delay_workers = int(self.config.get("delay_test_workers", 8))
-            settle_sec = float(self.config.get("post_switch_settle_sec", 1.0))
+            delay_timeout_ms = int(self.config.get("delay_test_timeout_ms", 2000))
+            delay_workers = int(self.config.get("delay_test_workers", 32))
+            settle_sec = float(self.config.get("post_switch_settle_sec", 0.8))
 
             try:
                 all_candidates = self.client.list_candidate_nodes(target_group, exclude_keywords)
@@ -367,12 +379,44 @@ class GuardEngine:
                 return False
 
             now = time.time()
-            # Round 1: test non-blacklisted candidates
+            # Round 0 fast-path: test recently verified golden nodes first (~1.5s switch)
+            with self._lock:
+                golden_snapshot = list(self._known_good_nodes)
+            candidate_set = set(all_candidates)
+            golden_pool = [
+                n for n in golden_snapshot
+                if n in candidate_set and n != bad_node and not self.is_node_blacklisted(n, now)
+            ]
+            tested_nodes: set[str] = set()
+            if golden_pool:
+                tested_nodes.update(golden_pool)
+                g_delays = self.client.batch_test_delays(
+                    golden_pool,
+                    url=delay_url,
+                    max_workers=min(delay_workers, len(golden_pool)),
+                    timeout_ms=delay_timeout_ms,
+                )
+                g_ordered = self._sort_candidates(g_delays)
+                if g_ordered:
+                    self.logger.info(
+                        "Fast-path golden pool: %d/%d alive", len(g_ordered), len(golden_pool)
+                    )
+                    if self._try_candidates_list(
+                        target_group,
+                        g_ordered,
+                        proxy_url,
+                        blocked_countries,
+                        probe_timeout,
+                        settle_sec,
+                    ):
+                        return True
+
+            # Round 1: high-concurrency test of remaining non-blacklisted candidates
             round1_pool = [
                 n for n in all_candidates
-                if n != bad_node and not self.is_node_blacklisted(n, now)
+                if n != bad_node and n not in tested_nodes and not self.is_node_blacklisted(n, now)
             ]
-            tested_in_round1 = set(round1_pool)
+            tested_nodes.update(round1_pool)
 
             if round1_pool:
                 delays = self.client.batch_test_delays(
@@ -399,7 +443,7 @@ class GuardEngine:
             bl_snapshot = self.get_blacklist_snapshot()
             timeout_fallback_pool = [
                 n for n in all_candidates
-                if n not in tested_in_round1
+                if n not in tested_nodes
                 and n in bl_snapshot
                 and bl_snapshot[n][1] != "geo_blocked"
             ]
@@ -529,6 +573,11 @@ class GuardEngine:
             if res.ok:
                 with self._lock:
                     self._consecutive_failures = 0
+                    if active_node:
+                        if active_node in self._known_good_nodes:
+                            self._known_good_nodes.remove(active_node)
+                        self._known_good_nodes.insert(0, active_node)
+                        del self._known_good_nodes[10:]
                 self._set_state(
                     GuardState.RUNNING_OK,
                     f"{active_node} | {res.country or '?'} {res.latency_ms}ms",
@@ -585,6 +634,37 @@ class GuardEngine:
                     # User manually switched node in FlClash -> probe the new node right away
                     break
 
+    def _verify_then_switch_on_soft_timeout(self, bad_node: str, line: str) -> None:
+        """Verify active node before switching on a single soft EOF so idle HTTP/2 resets don't kill good nodes."""
+        if not self._verify_lock.acquire(blocking=False):
+            return
+        try:
+            proxy_url = str(self.config.get("proxy_url", ""))
+            blocked_countries = list(self.config.get("blocked_countries", []))
+            probe_timeout = min(4.0, float(self.config.get("probe_timeout_sec", 6.0)))
+            res = self.probe_fn(proxy_url, blocked_countries, probe_timeout)
+            if res.ok:
+                self.logger.info(
+                    "Soft log timeout on '%s' ignored because live probe is healthy (%s %dms): %s",
+                    bad_node,
+                    res.country or "?",
+                    res.latency_ms,
+                    line[:100],
+                )
+                return
+            self.logger.warning(
+                "Soft log timeout confirmed unhealthy on '%s' (kind=%s); switching now",
+                bad_node,
+                res.kind,
+            )
+            self.switch_until_healthy(
+                reason=f"log_verified:{res.kind}",
+                bad_node=bad_node,
+                bad_kind=res.kind,
+            )
+        finally:
+            self._verify_lock.release()
+
     def on_log_error(self, kind: str, line: str, file_path: str) -> None:
         """Callback invoked by LogWatcher when an Antigravity error pattern is detected."""
         cooldown = float(self.config.get("switch_cooldown_sec", 8))
@@ -612,10 +692,20 @@ class GuardEngine:
             self._last_switch_ts = now
             self._last_bad_node = bad_node
 
+        if kind == "timeout":
+            threading.Thread(
+                target=self._verify_then_switch_on_soft_timeout,
+                kwargs={"bad_node": bad_node, "line": line},
+                name="AntigravitySoftTimeoutVerify",
+                daemon=True,
+            ).start()
+            return
+
+        switch_bad_kind = "geo_blocked" if kind == "geo_blocked" else "timeout"
         self.logger.warning("Log error [%s] triggering switch (node=%s): %s", kind, bad_node, line[:160])
         threading.Thread(
             target=self.switch_until_healthy,
-            kwargs={"reason": f"log:{kind}", "bad_node": bad_node, "bad_kind": kind},
+            kwargs={"reason": f"log:{kind}", "bad_node": bad_node, "bad_kind": switch_bad_kind},
             name="AntigravityLogSwitchWorker",
             daemon=True,
         ).start()

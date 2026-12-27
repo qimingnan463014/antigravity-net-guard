@@ -14,6 +14,7 @@ logger = logging.getLogger("antigravity_net_guard.log_watcher")
 DEFAULT_ERROR_PATTERNS: dict[str, list[str]] = {
     "geo_blocked": [
         "User location is not supported",
+        "Your location is not eligible",
         "Detected location: IR",
         "Detected location: CN",
         "Detected location: HK",
@@ -21,9 +22,12 @@ DEFAULT_ERROR_PATTERNS: dict[str, list[str]] = {
         "location is not supported",
         "region is not supported",
     ],
+    "fatal_error": [
+        "Agent terminated due to error",
+        "agent executor error:",
+    ],
     "timeout": [
         "unexpected EOF",
-        "Agent terminated due to error",
         "context deadline exceeded",
         "connection reset by peer",
         "connection reset",
@@ -31,6 +35,14 @@ DEFAULT_ERROR_PATTERNS: dict[str, list[str]] = {
         "TLS handshake timeout",
     ],
 }
+
+DEFAULT_IGNORE_SUBSTRINGS: list[str] = [
+    "play.googleapis.com/log",
+    "recordTrajectoryAnalytics",
+    "listExperiments",
+    "pollSignalingMessages",
+    "mesh_routing.go",
+]
 
 
 def find_latest_log_file(log_dirs: list[str | Path]) -> Path | None:
@@ -71,6 +83,7 @@ class LogWatcher:
         log_dirs: list[str | Path],
         on_error: Callable[[str, str, str], None],
         error_patterns: dict[str, list[str]] | None = None,
+        ignore_substrings: list[str] | None = None,
         rescan_interval_sec: float = 10.0,
         poll_interval_sec: float = 0.5,
     ) -> None:
@@ -81,7 +94,10 @@ class LogWatcher:
 
         raw_patterns = error_patterns or DEFAULT_ERROR_PATTERNS
         self._geo_patterns = [p.lower() for p in raw_patterns.get("geo_blocked", []) if p]
+        self._fatal_patterns = [p.lower() for p in raw_patterns.get("fatal_error", []) if p]
         self._timeout_patterns = [p.lower() for p in raw_patterns.get("timeout", []) if p]
+        raw_ignores = ignore_substrings if ignore_substrings is not None else DEFAULT_IGNORE_SUBSTRINGS
+        self._ignore_substrings = [s.lower() for s in raw_ignores if s]
 
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -111,8 +127,12 @@ class LogWatcher:
 
     def _classify_line(self, line: str) -> str | None:
         lower = line.lower()
+        if any(ign in lower for ign in self._ignore_substrings):
+            return None
         if any(pat in lower for pat in self._geo_patterns):
             return "geo_blocked"
+        if any(pat in lower for pat in self._fatal_patterns):
+            return "fatal_error"
         if any(pat in lower for pat in self._timeout_patterns):
             return "timeout"
         return None

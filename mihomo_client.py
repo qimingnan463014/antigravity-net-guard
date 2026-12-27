@@ -36,9 +36,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "controller_retry_sec": 10,
     "probe_timeout_sec": 6.0,
     "delay_test_url": "https://www.gstatic.com/generate_204",
-    "delay_test_timeout_ms": 3500,
-    "delay_test_workers": 8,
-    "post_switch_settle_sec": 1.0,
+    "delay_test_timeout_ms": 2000,
+    "delay_test_workers": 32,
+    "post_switch_settle_sec": 0.8,
     "blocked_countries": ["CN", "HK", "MO", "RU", "IR", "KP", "SY", "BY", "CU"],
     "preferred_regions": ["美国", "日本", "台湾", "新加坡", "韩国", "US", "JP", "TW", "SG", "KR"],
     "exclude_name_keywords": [
@@ -68,6 +68,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "log_error_patterns": {
         "geo_blocked": [
             "User location is not supported",
+            "Your location is not eligible",
             "Detected location: IR",
             "Detected location: CN",
             "Detected location: HK",
@@ -75,9 +76,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "location is not supported",
             "region is not supported",
         ],
+        "fatal_error": [
+            "Agent terminated due to error",
+            "agent executor error:",
+        ],
         "timeout": [
             "unexpected EOF",
-            "Agent terminated due to error",
             "context deadline exceeded",
             "connection reset by peer",
             "connection reset",
@@ -85,6 +89,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "TLS handshake timeout",
         ],
     },
+    "log_ignore_substrings": [
+        "play.googleapis.com/log",
+        "recordTrajectoryAnalytics",
+        "listExperiments",
+        "pollSignalingMessages",
+        "mesh_routing.go",
+    ],
     "hotkey": "Ctrl+Alt+Shift+N",
     "notify_on_switch": True,
 }
