@@ -60,6 +60,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "REJECT",
         "直连",
         "拒绝",
+        "电报群",
+        "防失联",
+        "http",
     ],
     "log_dirs": [
         r"%APPDATA%\Antigravity\logs",
@@ -128,7 +131,7 @@ def _normalize_controller_url(raw: str) -> str:
 
 
 def load_config(config_path: str | Path) -> dict[str, Any]:
-    """Load config.json (auto-creating defaults if missing) and sync from FlClash config.yaml."""
+    """Load config.json (auto-creating defaults if missing), overlay config.local.json, and sync from FlClash."""
     path = Path(config_path)
     cfg: dict[str, Any] = json.loads(json.dumps(DEFAULT_CONFIG))
     if path.is_file():
@@ -144,11 +147,36 @@ def load_config(config_path: str | Path) -> dict[str, Any]:
         except OSError as exc:
             logger.debug("Failed to write default config.json (%s): %s", path, exc)
 
+    # Optional local-only override file (gitignored) for private secret/target_group
+    local_override_path = path.with_name(f"{path.stem}.local{path.suffix}")
+    local_cfg: dict[str, Any] = {}
+    if local_override_path.is_file():
+        try:
+            with local_override_path.open("r", encoding="utf-8") as f:
+                parsed = json.load(f)
+            if isinstance(parsed, dict):
+                local_cfg = parsed
+                cfg.update(local_cfg)
+        except Exception as exc:
+            logger.warning("Failed to read local override config (%s): %s", local_override_path, exc)
+
     if cfg.get("auto_discover_flclash_config", True):
-        flclash_path = cfg.get("flclash_config_path") or os.path.expandvars(
-            r"%APPDATA%\com.follow\clash\config.yaml"
-        )
-        _sync_from_flclash_yaml(cfg, flclash_path)
+        candidate_paths = [
+            cfg.get("flclash_config_path"),
+            r"%APPDATA%\com.follow\clash\config.yaml",
+            r"%APPDATA%\com.follow.clash\config.yaml",
+        ]
+        for flclash_path in candidate_paths:
+            if not flclash_path:
+                continue
+            resolved = Path(os.path.expandvars(str(flclash_path)))
+            if resolved.is_file():
+                _sync_from_flclash_yaml(cfg, resolved)
+                # Keep explicit local overrides taking precedence over auto-discovered YAML
+                for key in ("controller_url", "controller_secret", "proxy_url"):
+                    if key in local_cfg and local_cfg[key]:
+                        cfg[key] = local_cfg[key]
+                break
 
     return cfg
 

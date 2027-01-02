@@ -59,7 +59,10 @@
     "DIRECT",
     "REJECT",
     "直连",
-    "拒绝"
+    "拒绝",
+    "电报群",
+    "防失联",
+    "http"
   ],
   "log_dirs": [
     "%APPDATA%\\Antigravity\\logs",

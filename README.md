@@ -80,6 +80,8 @@ powershell -ExecutionPolicy Bypass -File .\install_autostart.ps1 -StartNow
   - `all_down_retry_sec`：全节点不可达时的休眠重试间隔（默认 `180` 秒）。
   - `blocked_countries`：拒绝的地区列表（默认排除 `CN/HK/MO/RU/IR/KP/SY/BY/CU`）。
   - `cooldown_geo_block_sec` / `cooldown_timeout_sec`：地区被拒冷却（30 分钟）/ 超时断流冷却（10 分钟）。
+- **本地私密配置覆盖（`config.local.json`）**：
+  - 每个人在 FlClash 中开启外部控制器时都会生成**不同的随机密钥**。如需手动固定 `controller_secret`、`target_group` 或关闭 `auto_discover_flclash_config`，建议在同目录新建 `config.local.json`（已被 `.gitignore` 忽略，不会被误提交到 GitHub），程序启动时会自动用其中的字段覆盖 `config.json`。
 
 ## 运行测试
 
